@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#000000" />
+<meta name="description" content="Ubah foto wajah jadi animasi dari ribuan angka, lalu simpan videonya." />
+<title>Wajah dari angka</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; background: #000; color: #ddd; font: 16px/1.5 system-ui, sans-serif; }
+  h1 { font: 700 clamp(30px, 8vw, 54px)/1.1 Consolas, Menlo, monospace; margin: 0 0 14px; color: #fff; text-wrap: balance; }
+  a { color: #ddd; }
+  button, .pick { font: inherit; min-height: 44px; padding: 9px 16px; border-radius: 8px; border: 1px solid #666; background: rgba(20, 20, 20, .8); color: #eee; cursor: pointer; display: inline-block; }
+  .go { background: #f2f2f2; color: #111; border-color: #f2f2f2; }
+  button:hover, .pick:hover { border-color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible, #file:focus-visible + .pick { outline: 2px solid #fff; outline-offset: 3px; }
+  #file { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+  #home, #view, #editor { display: none; }
+  [data-screen=home] #home { display: grid; }
+  [data-screen=view] #view, [data-screen=edit] #editor { display: block; }
+
+  #home { min-height: 100dvh; place-items: center; padding: 24px 20px; }
+  #rain { position: fixed; inset: 0; width: 100%; height: 100%; }
+  .intro { position: relative; max-width: 470px; padding: 26px; background: rgba(0, 0, 0, .82); border-radius: 12px; }
+  .intro p { margin: 0 0 18px; }
+  #demo { display: none; position: relative; pointer-events: none; }
+  #demo iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .has-demo #demo { display: block; height: 52dvh; width: 100%; }
+  .has-demo #home { grid-template-rows: auto 1fr; align-items: start; padding: 0; }
+  .has-demo .intro { padding: 12px 20px 28px; background: none; }
+  .has-demo #rain { display: none; }
+  @media (min-width: 800px) {
+    .has-demo #home { grid-template: 1fr / minmax(380px, 1fr) 1.4fr; align-items: center; }
+    .has-demo #demo { grid-column: 2; grid-row: 1; height: 100dvh; }
+    .has-demo .intro { grid-column: 1; grid-row: 1; padding: 40px; }
+  }
+  .small { font-size: 14px; color: #aaa; }
+  .intro .small:last-child { margin: 0; }
+  #status { min-height: 24px; color: #fff; white-space: pre-line; margin: 14px 0; }
+  .busy .pick { opacity: .45; pointer-events: none; }
+
+  #stage { position: fixed; inset: 0; }
+  #stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .bar { position: fixed; left: 0; right: 0; top: 0; padding: max(12px, env(safe-area-inset-top)) 12px 12px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+
+  #editor { max-width: 1100px; margin: 0 auto; padding: 20px; }
+  .cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  #main { width: min(440px, 100%); height: auto; }
+  .side { flex: 1 1 320px; min-width: 0; }
+  #editor canvas { background: #000; border: 1px solid #333; display: block; }
+  .insets { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 12px 0; }
+  .insets canvas { width: 100%; height: auto; touch-action: none; cursor: crosshair; }
+  #sliders label { display: grid; grid-template-columns: minmax(110px, 150px) 1fr 40px; gap: 10px; align-items: center; min-height: 36px; font-size: 14px; }
+  #sliders input { width: 100%; min-width: 0; accent-color: #eee; }
+  #warn { white-space: pre-line; color: #ffc46b; font-size: 14px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+
+  dialog { background: #141414; color: #ddd; border: 1px solid #444; border-radius: 12px; padding: 18px; width: min(360px, calc(100vw - 24px)); }
+  dialog::backdrop { background: rgba(0, 0, 0, .75); }
+  #out { display: block; height: min(52dvh, 480px); width: auto; margin: 0 auto 14px; background: #000; }
+  dialog label { display: block; font-size: 14px; }
+  #name { font: inherit; width: 100%; min-height: 44px; margin-top: 4px; padding: 8px 10px; background: #222; color: #eee; border: 1px solid #666; border-radius: 8px; }
+  #makeStatus { margin: 12px 0; font-size: 14px; }
+  /* mesin rekam: ukuran aslinya tetap 1080x1180, cuma nggak kelihatan */
+  .recorder { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+  .recorder iframe { width: 1080px; height: 1180px; border: 0; }
+</style>
+</head>
+<body data-screen="home">
+<input type="file" id="file" accept="image/*" aria-label="Pilih foto wajah" />
+
+<section id="home">
+  <canvas id="rain" aria-hidden="true"></canvas>
+  <div id="demo"></div>
+  <div class="intro">
+    <h1>Wajah dari angka</h1>
+    <p>Pilih foto wajah. Ribuan angka bakal terbang dan nyusun jadi wajah itu, terus videonya bisa disimpan.</p>
+    <label for="file" class="pick go">Pilih foto</label>
+    <div id="status" role="status"></div>
+    <p class="small">Paling bagus foto yang tajam, menghadap depan, mata kebuka, tanpa kacamata.</p>
+    <p class="small">Foto diproses di browser ini dan nggak diupload. Pakai foto sendiri, atau yang orangnya udah ngizinin.</p>
+    <p class="small">Animasi asli oleh <a href="https://www.instagram.com/written.ascii/" target="_blank" rel="noopener">written.ascii</a>.</p>
+  </div>
+</section>
+
+<section id="view">
+  <div id="stage"></div>
+  <div class="bar">
+    <button id="change">Ganti foto</button>
+    <button id="edit">Atur</button>
+    <button id="video" class="go">Download video</button>
+  </div>
+</section>
+
+<section id="editor">
+  <div class="cols">
+    <canvas id="main" width="736" height="872"></canvas>
+    <div class="side">
+      <strong>Geser titiknya kalau ada yang meleset</strong>
+      <div class="small">Hijau kelopak, merah iris, kuning pantulan cahaya, biru hidung.</div>
+      <div class="insets">
+        <canvas id="eyeA" width="392" height="294"></canvas>
+        <canvas id="eyeB" width="392" height="294"></canvas>
+        <canvas id="nose" width="392" height="294"></canvas>
+      </div>
+      <div id="warn"></div>
+      <div id="sliders"></div>
+      <label><input type="checkbox" id="dots" checked /> Tampilin titik</label>
+      <div class="actions">
+        <button id="apply" class="go">Pakai</button>
+        <button id="reset">Balikin ke otomatis</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<dialog id="maker" aria-label="Bikin video">
+  <canvas id="out" width="1080" height="1920"></canvas>
+  <label>Nama di video<input type="text" id="name" maxlength="40" placeholder="username lu" /></label>
+  <div id="makeStatus" role="status"></div>
+  <div class="actions">
+    <button id="makeVideo" class="go">Bikin video</button>
+    <button id="saveVideo" class="go" hidden>Simpan video</button>
+    <button id="closeMaker">Tutup</button>
+  </div>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
