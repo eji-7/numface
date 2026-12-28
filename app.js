@@ -1,5 +1,5 @@
 // Deteksi wajah, pengatur titik, dan alur halaman. Semua foto diproses di browser pengunjung.
-import { record } from './video.js?v=2';
+import { record } from './video.js?v=3';
 const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 const MODELS = 'https://storage.googleapis.com/mediapipe-models/';
 const $ = (id) => document.getElementById(id);
@@ -359,7 +359,7 @@ $('dots').onchange = () => S && draw();
 
 /* ---------- download video ---------- */
 let file = null;
-$('video').onclick = () => { file = null; $('saveVideo').hidden = true; $('makeVideo').hidden = false; $('makeStatus').textContent = '17 detik, 1080x1920, tanpa suara.'; $('maker').showModal(); };
+$('video').onclick = () => { file = null; $('saveVideo').hidden = true; $('makeVideo').hidden = false; $('makeStatus').textContent = '20 detik, 1080x1920, tanpa suara.'; $('maker').showModal(); };
 $('name').oninput = () => { $('saveVideo').hidden = true; $('makeVideo').hidden = false; };   // nama ganti: rekam ulang
 $('closeMaker').onclick = () => $('maker').close();
 $('maker').oncancel = (ev) => { if (busy) ev.preventDefault(); };

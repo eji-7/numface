@@ -1,6 +1,7 @@
 const W = 1080, H = 1920, FACE_H = 1180, FPS = 30;
-const SPEED = 2;                 // animasi asli 30 detik, di video dipercepat 2x
-const DUR = 17;                  // detik: 15 animasi + 2 diam di mata
+const SPEED = 30 / 18;           // animasi asli 30 detik, di video jadi 18 detik
+const DUR = 20;                  // detik: 18 animasi + 2 diam di mata
+const BITRATE = 6e6;             // makin kecil makin ringan, tapi angkanya makin buram
 const FRAMES = DUR * FPS;
 const canvas = document.getElementById('out'), g = canvas.getContext('2d', { alpha: false });
 let title = '';
@@ -161,7 +162,7 @@ async function recordFrames(onProgress) {
   let cfg = null;
   search: for (const extra of [{}, { avc: { format: 'annexb' } }, { avc: { format: 'annexb' }, latencyMode: 'realtime' }]) {
     for (const codec of ['avc1.64002a', 'avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
-      const c = { codec, width: W, height: H, bitrate: 14e6, framerate: FPS, ...extra };
+      const c = { codec, width: W, height: H, bitrate: BITRATE, framerate: FPS, ...extra };
       try {
         if (!(await VideoEncoder.isConfigSupported(c)).supported) continue;
         const limit = new Promise((_, no) => setTimeout(() => no(new Error('kelamaan')), 5000));
@@ -185,12 +186,12 @@ async function recordFrames(onProgress) {
   return new Blob([muxer.target.buffer], { type: 'video/mp4' });
 }
 
-// cadangan: perekam bawaan browser, jalan 17 detik sesuai waktu asli
+// cadangan: perekam bawaan browser, jalan 20 detik sesuai waktu asli
 async function recordLive(onProgress) {
   const mimeType = ['video/mp4;codecs=avc1.64002a', 'video/mp4;codecs=avc1.42e028', 'video/mp4;codecs=avc1', 'video/mp4'].find((t) => window.MediaRecorder?.isTypeSupported(t));
   if (!mimeType || !canvas.captureStream) throw new Error('browser ini belum bisa bikin MP4. Coba update HP atau browsernya.');
   drawFrame(0);
-  const stream = canvas.captureStream(FPS), rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 14e6 }), parts = [];
+  const stream = canvas.captureStream(FPS), rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: BITRATE }), parts = [];
   try {
     const done = new Promise((ok, no) => { rec.onstop = ok; rec.onerror = (e) => no(e.error || new Error('perekam berhenti')); });
     rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
