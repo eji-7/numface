@@ -1,5 +1,5 @@
 // Deteksi wajah, pengatur titik, dan alur halaman. Semua foto diproses di browser pengunjung.
-import { record } from './video.js';
+import { record } from './video.js?v=2';
 const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 const MODELS = 'https://storage.googleapis.com/mediapipe-models/';
 const $ = (id) => document.getElementById(id);

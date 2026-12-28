@@ -90,39 +90,139 @@ function drawFrame(i) {
 }
 
 /* ---------- rekam jadi MP4, frame per frame ---------- */
-export async function record(name, onProgress) {
-  title = name; onProgress(-1);
-  if (!('VideoEncoder' in window)) throw new Error('browser ini belum bisa bikin video. Coba Chrome atau Edge terbaru.');
-  let cfg = null;
-  for (const codec of ['avc1.64002a', 'avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
-    const c = { codec, width: W, height: H, bitrate: 14e6, framerate: FPS };
-    if ((await VideoEncoder.isConfigSupported(c).catch(() => ({}))).supported) { cfg = c; break; }
+// Sebagian Safari nggak ngasih "decoderConfig" (kartu identitas video) bareng hasil encode.
+// Kalau kosong, isinya disusun sendiri dari SPS dan PPS yang ada di dalam videonya.
+// Ukuran 256-511 byte (00 00 01 xx) mirip kode pembuka Annex B, jadi cek dulu apa rantai ukurannya pas sampai ujung.
+function isSized(d) {
+  let i = 0;
+  while (i + 4 < d.length) i += 4 + (((d[i] << 24) | (d[i + 1] << 16) | (d[i + 2] << 8) | d[i + 3]) >>> 0);
+  return i === d.length;
+}
+const isAnnexB = (d) => d[0] === 0 && d[1] === 0 && (d[2] === 1 || (d[2] === 0 && d[3] === 1)) && !isSized(d);
+function nals(d) {
+  const out = [];
+  if (isAnnexB(d)) {
+    let from = -1;
+    for (let i = 0; i + 2 < d.length; i++) if (d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 1) {
+      if (from >= 0) out.push(d.subarray(from, i > from && d[i - 1] === 0 ? i - 1 : i));
+      from = i + 3; i += 2;
+    }
+    if (from >= 0) out.push(d.subarray(from));
+  } else {
+    for (let i = 0; i + 4 < d.length;) { const n = ((d[i] << 24) | (d[i + 1] << 16) | (d[i + 2] << 8) | d[i + 3]) >>> 0; out.push(d.subarray(i + 4, i + 4 + n)); i += 4 + n; }
   }
-  if (!cfg) throw new Error('browser ini nggak bisa bikin MP4. Coba Chrome atau Edge terbaru.');
-  const { Muxer, ArrayBufferTarget } = await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5/build/mp4-muxer.mjs');
-  if (!rows.length) await loadCode();
-  const box = document.createElement('div'), frame = document.createElement('iframe');
-  box.className = 'recorder'; frame.src = 'engine.html?rec&px=13'; box.append(frame); document.body.append(box);
-  let enc = null, err = null;
+  return out;
+}
+function makeDescription(d) {
+  const all = nals(d), sps = all.find((n) => (n[0] & 31) === 7), pps = all.find((n) => (n[0] & 31) === 8);
+  if (!sps || !pps) return null;
+  const high = [100, 110, 122, 144].includes(sps[1]) ? [0xfd, 0xf8, 0xf8, 0] : [];
+  return new Uint8Array([1, sps[1], sps[2], sps[3], 0xff, 0xe1, sps.length >> 8, sps.length & 255, ...sps, 1, pps.length >> 8, pps.length & 255, ...pps, ...high]);
+}
+function lengthPrefixed(d) {
+  const list = nals(d), out = new Uint8Array(list.reduce((a, n) => a + 4 + n.length, 0)); let o = 0;
+  for (const n of list) { new DataView(out.buffer).setUint32(o, n.length); out.set(n, o + 4); o += 4 + n.length; }
+  return out;
+}
+function configOf(chunks, codec) {
+  const key = chunks.find((c) => c.type === 'key'); if (!key) return null;
+  const given = chunks.find((c) => c.config?.description)?.config;
+  const description = given ? given.description : makeDescription(key.data); if (!description) return null;
+  const cs = given?.colorSpace, out = { codec, codedWidth: W, codedHeight: H, description };
+  if (cs?.primaries && cs.transfer && cs.matrix) out.colorSpace = cs;
+  return out;
+}
+
+async function encode(cfg, count, paint, onProgress) {
+  const chunks = []; let err = null;
+  const enc = new VideoEncoder({
+    output: (c, m) => { const data = new Uint8Array(c.byteLength); c.copyTo(data); chunks.push({ data, type: c.type, time: c.timestamp, config: m?.decoderConfig }); },
+    error: (e) => (err = e),
+  });
   try {
-    for (let k = 0; !(F = frame.contentWindow?.__face); k++) { if (k > 600) throw new Error('animasinya nggak kebuka'); await new Promise((r) => setTimeout(r, 100)); }
-    const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H, frameRate: FPS }, fastStart: 'in-memory' });
-    enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => (err = e) });
     enc.configure(cfg);
-    for (let i = 0; i < FRAMES; i++) {
+    for (let i = 0; i < count; i++) {
       if (err) throw err;
-      drawFrame(i);
+      paint(i);
       const f = new VideoFrame(canvas, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
       enc.encode(f, { keyFrame: i % (FPS * 2) === 0 }); f.close();
       // kasih napas ke browser; dicek berkala, jadi nggak nyangkut di browser tanpa event "dequeue"
       while (enc.encodeQueueSize > 6 && !err) await new Promise((r) => setTimeout(r, 5));
-      if (i % 10 === 0) { onProgress(i / FRAMES); await new Promise((r) => setTimeout(r, 0)); }
+      if (i % 10 === 0) { onProgress?.(i / count); await new Promise((r) => setTimeout(r, 0)); }
     }
     await enc.flush(); if (err) throw err;
-    muxer.finalize();
-    return new Blob([muxer.target.buffer], { type: 'video/mp4' });
-  } finally {
-    if (enc && enc.state !== 'closed') enc.close();
-    F = null; box.remove();
+    return chunks;
+  } finally { if (enc.state !== 'closed') enc.close(); }
+}
+
+async function recordFrames(onProgress) {
+  if (!('VideoEncoder' in window)) throw new Error('VideoEncoder nggak ada');
+  // tes 3 frame dulu: ambil setelan pertama yang hasilnya beneran lengkap
+  let cfg = null;
+  search: for (const extra of [{}, { avc: { format: 'annexb' } }, { avc: { format: 'annexb' }, latencyMode: 'realtime' }]) {
+    for (const codec of ['avc1.64002a', 'avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
+      const c = { codec, width: W, height: H, bitrate: 14e6, framerate: FPS, ...extra };
+      try {
+        if (!(await VideoEncoder.isConfigSupported(c)).supported) continue;
+        const limit = new Promise((_, no) => setTimeout(() => no(new Error('kelamaan')), 5000));
+        const test = await Promise.race([encode(c, 3, drawFrame), limit]);
+        if (test.length === 3 && configOf(test, codec)) { cfg = c; break search; }
+      } catch (e) { console.warn('setelan dilewat', codec, extra, e); }
+    }
   }
+  if (!cfg) throw new Error('nggak ada setelan video yang lengkap');
+  const { Muxer, ArrayBufferTarget } = await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5/build/mp4-muxer.mjs');
+  const chunks = await encode(cfg, FRAMES, drawFrame, onProgress), decoderConfig = configOf(chunks, cfg.codec);
+  if (!decoderConfig || chunks.length < FRAMES * 0.95) throw new Error(`hasil nggak lengkap (${chunks.length} dari ${FRAMES} frame)`);
+  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H, frameRate: FPS }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+  // urutan simpan bisa beda dari urutan tampil, jadi dua-duanya dicatat
+  const order = chunks.map((c) => c.time).sort((a, b) => a - b), late = Math.max(...chunks.map((c, i) => order[i] - c.time));
+  chunks.forEach((c, i) => {
+    const time = c.time + late;
+    muxer.addVideoChunkRaw(isAnnexB(c.data) ? lengthPrefixed(c.data) : c.data, c.type, time, Math.round(1e6 / FPS), i ? undefined : { decoderConfig }, time - order[i]);
+  });
+  muxer.finalize();
+  return new Blob([muxer.target.buffer], { type: 'video/mp4' });
+}
+
+// cadangan: perekam bawaan browser, jalan 17 detik sesuai waktu asli
+async function recordLive(onProgress) {
+  const mimeType = ['video/mp4;codecs=avc1.64002a', 'video/mp4;codecs=avc1.42e028', 'video/mp4;codecs=avc1', 'video/mp4'].find((t) => window.MediaRecorder?.isTypeSupported(t));
+  if (!mimeType || !canvas.captureStream) throw new Error('browser ini belum bisa bikin MP4. Coba update HP atau browsernya.');
+  drawFrame(0);
+  const stream = canvas.captureStream(FPS), rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 14e6 }), parts = [];
+  try {
+    const done = new Promise((ok, no) => { rec.onstop = ok; rec.onerror = (e) => no(e.error || new Error('perekam berhenti')); });
+    rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+    rec.start();
+    await new Promise((ok, no) => {
+      const t0 = performance.now(); let n = 0;
+      const step = (now) => {
+        try {
+          const time = Math.max(0, now - t0) / 1000;
+          if (time >= DUR || rec.state === 'inactive') return ok();
+          drawFrame(time * FPS); if (n++ % 10 === 0) onProgress(time / DUR);
+          requestAnimationFrame(step);
+        } catch (e) { no(e); }
+      };
+      requestAnimationFrame(step);
+    });
+    if (rec.state !== 'inactive') rec.stop();
+    await done;
+  } finally { stream.getTracks().forEach((t) => t.stop()); }
+  const blob = new Blob(parts, { type: 'video/mp4' });
+  if (blob.size < 1e5) throw new Error('hasil rekamannya kosong');
+  return blob;
+}
+
+export async function record(name, onProgress) {
+  title = name; onProgress(-1);
+  if (!rows.length) await loadCode();
+  const box = document.createElement('div'), frame = document.createElement('iframe');
+  box.className = 'recorder'; frame.src = 'engine.html?rec&px=13'; box.append(frame); document.body.append(box);
+  try {
+    for (let k = 0; !(F = frame.contentWindow?.__face); k++) { if (k > 600) throw new Error('animasinya nggak kebuka'); await new Promise((r) => setTimeout(r, 100)); }
+    try { return await recordFrames(onProgress); }
+    catch (e) { console.warn('pindah ke perekam bawaan', e); onProgress(-1); return await recordLive(onProgress); }
+  } finally { F = null; box.remove(); }
 }
