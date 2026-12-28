@@ -1,4 +1,4 @@
-# Wajah dari angka
+# Numface
 
 Ubah foto wajah jadi animasi dari ribuan angka, lalu simpan videonya. Semua foto diproses di browser, nggak ada server.
 
